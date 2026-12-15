@@ -1,574 +1,785 @@
 
-"""
-Fourier Structural Lab
-Application pédagogique pour l'analyse d'une charge rectangulaire périodique
-par série de Fourier et la réponse stationnaire d'un système SDOF amorti.
+import streamlit as st
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 
-Dépendances : Python standard uniquement (tkinter, math).
-Lancement : python fourier_structural_lab.py
-"""
+# ============================================================
+# FOURIER SERIES AND TRANSFORM - STRUCTURAL ENGINEERING LAB
+# Educational application for Civil Engineering students
+# ============================================================
 
-import math
-import tkinter as tk
-from tkinter import ttk, messagebox
+st.set_page_config(
+    page_title="Fourier Structural Engineering Lab",
+    page_icon="📐",
+    layout="wide"
+)
+
+# ----------------------- DESIGN -----------------------------
+
+st.markdown("""
+<style>
+.main {
+    background-color: #f5f7fb;
+}
+h1, h2, h3 {
+    color: #15345b;
+}
+div[data-testid="stMetric"] {
+    background-color: white;
+    border: 1px solid #dce3ed;
+    padding: 15px;
+    border-radius: 10px;
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.title("📐 Fourier Analysis in Structural Engineering")
+st.caption(
+    "An interactive educational laboratory for Fourier Series, "
+    "Fourier Transform and Structural Dynamics."
+)
+
+st.info(
+    "This application demonstrates mathematical concepts and "
+    "engineering examples. It is not a certified structural design tool."
+)
+
+# ----------------------- FUNCTIONS --------------------------
+
+def square_wave(t, period, amplitude):
+    phase = np.mod(t, period)
+    return np.where(phase < period / 2, amplitude, 0.0)
 
 
-class FourierStructuralLab:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("Fourier Structural Lab | Dynamic Structural Dynamics")
-        self.root.geometry("1180x820")
-        self.root.minsize(900, 650)
-        self.root.configure(bg="#eef2f7")
+def fourier_square(t, period, amplitude, harmonics):
+    result = np.ones_like(t) * amplitude / 2
 
-        self.vars = {
-            "m": tk.StringVar(value="2.0"),
-            "k": tk.StringVar(value="200"),
-            "F0": tk.StringVar(value="20"),
-            "T": tk.StringVar(value=str(math.pi)),
-            "zeta": tk.StringVar(value="5"),
-            "N": tk.StringVar(value="15"),
-            "cycles": tk.StringVar(value="3"),
-        }
-        self.result_text = tk.StringVar(
-            value="Entrez les paramètres puis cliquez sur « Calculer »."
+    for n in range(1, harmonics + 1):
+        if n % 2 == 1:
+            bn = 2 * amplitude / (n * np.pi)
+            result += bn * np.sin(2 * np.pi * n * t / period)
+
+    return result
+
+
+def calculate_fft(signal, sampling_rate):
+    signal = np.asarray(signal)
+    signal = signal - np.mean(signal)
+
+    n = len(signal)
+    fft_values = np.fft.rfft(signal)
+    frequencies = np.fft.rfftfreq(n, d=1 / sampling_rate)
+
+    amplitude = 2 * np.abs(fft_values) / n
+
+    if n > 0:
+        amplitude[0] = amplitude[0] / 2
+
+    return frequencies, amplitude
+
+
+def sdof_response(mass, stiffness, damping_ratio,
+                  force_amplitude, period, harmonics, time):
+
+    omega_n = np.sqrt(stiffness / mass)
+    c = 2 * damping_ratio * mass * omega_n
+
+    displacement = np.ones_like(time) * (
+        force_amplitude / (2 * stiffness)
+    )
+
+    rows = []
+
+    for n in range(1, harmonics + 1):
+
+        if n % 2 == 0:
+            continue
+
+        omega = 2 * np.pi * n / period
+        force_n = 2 * force_amplitude / (n * np.pi)
+
+        denominator = np.sqrt(
+            (stiffness - mass * omega**2)**2
+            + (c * omega)**2
         )
-        self.last_result = None
 
-        self._build_ui()
-        self.root.after(250, self.calculate)
+        amplitude = force_n / denominator
 
-    def _build_ui(self):
-        header = tk.Frame(self.root, bg="#17365d", padx=18, pady=14)
-        header.pack(fill="x")
-
-        tk.Label(
-            header, text="FOURIER STRUCTURAL LAB",
-            bg="#17365d", fg="white",
-            font=("Segoe UI", 19, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            header,
-            text="Série de Fourier • Système à un degré de liberté (SDOF)",
-            bg="#17365d", fg="#dce8f7",
-            font=("Segoe UI", 10)
-        ).pack(anchor="w", pady=(3, 0))
-
-        body = tk.Frame(self.root, bg="#eef2f7", padx=14, pady=12)
-        body.pack(fill="both", expand=True)
-
-        left = tk.Frame(
-            body, bg="white", padx=14, pady=12,
-            highlightbackground="#d6deea", highlightthickness=1
+        phase = -np.arctan2(
+            c * omega,
+            stiffness - mass * omega**2
         )
-        left.pack(side="left", fill="y", padx=(0, 12))
 
-        tk.Label(
-            left, text="PARAMÈTRES DU SYSTÈME",
-            bg="white", fg="#17365d",
-            font=("Segoe UI", 11, "bold")
-        ).pack(anchor="w", pady=(0, 10))
+        displacement += amplitude * np.sin(
+            omega * time + phase
+        )
 
-        fields = [
-            ("Masse m (tonnes)", "m"),
-            ("Raideur k (kN/m)", "k"),
-            ("Force maximale F₀ (kN)", "F0"),
-            ("Période de la charge T (s)", "T"),
-            ("Amortissement ζ (%)", "zeta"),
-            ("Nombre d'harmoniques", "N"),
-            ("Nombre de périodes affichées", "cycles"),
-        ]
+        rows.append({
+            "Harmonic": n,
+            "Frequency (rad/s)": omega,
+            "Force amplitude (kN)": force_n,
+            "Displacement amplitude (m)": amplitude,
+            "Frequency ratio": omega / omega_n
+        })
 
-        for label, key in fields:
-            tk.Label(
-                left, text=label, bg="white",
-                fg="#334155", font=("Segoe UI", 9)
-            ).pack(anchor="w", pady=(7, 2))
+    return displacement, omega_n, c, pd.DataFrame(rows)
 
-            entry = ttk.Entry(
-                left, textvariable=self.vars[key], width=25
+
+def make_line_chart(x, y, title, x_title, y_title, name):
+    fig = go.Figure()
+
+    fig.add_trace(go.Scatter(
+        x=x,
+        y=y,
+        mode="lines",
+        name=name,
+        line=dict(width=2)
+    ))
+
+    fig.update_layout(
+        title=title,
+        xaxis_title=x_title,
+        yaxis_title=y_title,
+        template="plotly_white",
+        height=420
+    )
+
+    return fig
+
+
+# ----------------------- SIDEBAR ----------------------------
+
+st.sidebar.title("Navigation")
+
+page = st.sidebar.radio(
+    "Choose a laboratory:",
+    [
+        "Overview",
+        "Fourier Series",
+        "Fourier Transform",
+        "FFT Signal Analyzer",
+        "Structural Dynamics",
+        "Civil Engineering Applications"
+    ]
+)
+
+st.sidebar.markdown("---")
+st.sidebar.caption("Fourier Structural Engineering Lab")
+
+
+# ============================================================
+# PAGE 1 - OVERVIEW
+# ============================================================
+
+if page == "Overview":
+
+    st.header("1. Introduction")
+
+    st.markdown("""
+    Fourier analysis is a mathematical method used to represent
+    complicated signals as combinations of simple sinusoidal waves.
+
+    In Civil Engineering, it is especially useful for studying:
+
+    - Earthquake ground motion.
+    - Dynamic response of buildings.
+    - Bridge vibrations.
+    - Wind and wave loading.
+    - Structural health monitoring.
+    """)
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Main Topic", "Fourier Series")
+    col2.metric("Signal Analysis", "FFT")
+    col3.metric("Engineering Model", "SDOF")
+
+    st.subheader("The central idea")
+
+    st.latex(
+        r"f(t)=\\frac{a_0}{2}+"
+        r"\\sum_{n=1}^{\\infty}"
+        r"[a_n\\cos(n\\omega_0t)+b_n\\sin(n\\omega_0t)]"
+    )
+
+    st.markdown("""
+    A periodic function can be decomposed into a fundamental
+    frequency and its harmonics.
+
+    The Fourier Transform extends this idea to non-periodic
+    signals and represents them in the frequency domain.
+    """)
+
+    st.subheader("Learning objectives")
+
+    st.write("""
+    1. Understand Fourier Series and its coefficients.
+    2. Visualize harmonic decomposition.
+    3. Understand the Fourier Transform.
+    4. Analyze signals using FFT.
+    5. Study the dynamic response of an SDOF structure.
+    6. Connect mathematical theory to civil engineering.
+    """)
+
+
+# ============================================================
+# PAGE 2 - FOURIER SERIES
+# ============================================================
+
+elif page == "Fourier Series":
+
+    st.header("2. Fourier Series Analysis")
+
+    st.markdown("""
+    Fourier Series represents a periodic signal using sine and
+    cosine functions.
+    """)
+
+    st.latex(
+        r"f(t)=\\frac{a_0}{2}+"
+        r"\\sum_{n=1}^{\\infty}"
+        r"[a_n\\cos(n\\omega_0t)+b_n\\sin(n\\omega_0t)]"
+    )
+
+    st.subheader("Interactive square-wave analysis")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        amplitude = st.slider(
+            "Load amplitude",
+            1.0, 100.0, 20.0
+        )
+
+    with col2:
+        period = st.slider(
+            "Period (seconds)",
+            0.5, 10.0, 3.14
+        )
+
+    harmonics = st.slider(
+        "Number of harmonics",
+        1,  fifty if False else  fifty if False else  fifty if False else  fifty if False else  fifty if False else 50,
+        5
+    )
+
+    t = np.linspace(0, 3 * period, 2000)
+
+    original = square_wave(t, period, amplitude)
+
+    approximation = fourier_square(
+        t, period, amplitude, harmonics
+    )
+
+    fig = go.Figure()
+
+    fig.add_trace(go.Scatter(
+        x=t,
+        y=original,
+        name="Original square wave",
+        line=dict(width=2, dash="dash")
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=t,
+        y=approximation,
+        name="Fourier approximation",
+        line=dict(width=2)
+    ))
+
+    fig.update_layout(
+        title="Fourier Series Approximation",
+        xaxis_title="Time (s)",
+        yaxis_title="Force",
+        template="plotly_white",
+        height=450
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Harmonic coefficients")
+
+    rows = []
+
+    for n in range(1, harmonics + 1):
+        bn = (
+            2 * amplitude / (n * np.pi)
+            if n % 2 == 1 else 0
+        )
+
+        rows.append({
+            "Harmonic": n,
+            "Frequency (Hz)": n / period,
+            "a_n": 0,
+            "b_n": bn
+        })
+
+    st.dataframe(
+        pd.DataFrame(rows),
+        use_container_width=True
+    )
+
+    st.markdown("""
+    **Engineering interpretation**
+
+    Increasing the number of harmonics improves the approximation
+    of the original square wave.
+
+    Near discontinuities, oscillations may appear. This is related
+    to the Gibbs phenomenon.
+    """)
+
+
+# ============================================================
+# PAGE 3 - FOURIER TRANSFORM
+# ============================================================
+
+elif page == "Fourier Transform":
+
+    st.header("3. Fourier Transform")
+
+    st.markdown("""
+    The Fourier Transform converts a time-domain signal into
+    its frequency-domain representation.
+    """)
+
+    st.latex(
+        r"F(\\omega)=\\int_{-\\infty}^{\\infty}"
+        r"f(t)e^{-i\\omega t}\\,dt"
+    )
+
+    st.subheader("Rectangular pulse")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        pulse_amplitude = st.slider(
+            "Pulse amplitude",
+            1.0, 50.0, 20.0
+        )
+
+    with col2:
+        pulse_width = st.slider(
+            "Pulse duration (s)",
+            0.1, 2.0, 0.5
+        )
+
+    t = np.linspace(-3, 3, 3000)
+    dt = t[1] - t[0]
+
+    signal = np.where(
+        np.abs(t) <= pulse_width / 2,
+        pulse_amplitude,
+        0
+    )
+
+    spectrum = np.fft.fft(signal)
+    frequencies = np.fft.fftfreq(len(signal), dt)
+
+    positive = frequencies >= 0
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        subplot_titles=(
+            "Time Domain",
+            "Frequency Domain"
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=t,
+            y=signal,
+            name="Pulse"
+        ),
+        row=1,
+        col=1
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=frequencies[positive],
+            y=np.abs(spectrum[positive]) * dt,
+            name="Spectrum"
+        ),
+        row=2,
+        col=1
+    )
+
+    fig.update_layout(
+        height=650,
+        template="plotly_white"
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.markdown("""
+    **Engineering applications**
+
+    - Analysis of earthquake records.
+    - Identification of dominant vibration frequencies.
+    - Study of transient structural loads.
+    - Signal processing in structural monitoring.
+    """)
+
+
+# ============================================================
+# PAGE 4 - FFT SIGNAL ANALYZER
+# ============================================================
+
+elif page == "FFT Signal Analyzer":
+
+    st.header("4. FFT Signal Analyzer")
+
+    st.markdown("""
+    Upload a CSV file containing a measured signal.
+    The application will calculate its frequency spectrum.
+    """)
+
+    uploaded_file = st.file_uploader(
+        "Upload CSV file",
+        type=["csv"]
+    )
+
+    if uploaded_file is not None:
+
+        data = pd.read_csv(uploaded_file)
+
+        st.subheader("Uploaded data")
+        st.dataframe(data.head(), use_container_width=True)
+
+        numeric_columns = data.select_dtypes(
+            include=np.number
+        ).columns.tolist()
+
+        if numeric_columns:
+
+            selected_column = st.selectbox(
+                "Select signal column",
+                numeric_columns
             )
-            entry.pack(anchor="w", ipady=4)
 
-        ttk.Button(
-            left, text="Calculer", command=self.calculate
-        ).pack(fill="x", pady=(16, 6))
-
-        ttk.Button(
-            left, text="Restaurer l'exemple", command=self.reset
-        ).pack(fill="x", pady=3)
-
-        tk.Label(
-            left, text="Modèle de charge",
-            bg="white", fg="#17365d",
-            font=("Segoe UI", 10, "bold")
-        ).pack(anchor="w", pady=(18, 5))
-
-        tk.Label(
-            left,
-            text="F(t) = F₀ pendant la première moitié\n"
-                 "de chaque période, puis 0.\n\n"
-                 "Réponse calculée : régime permanent\n"
-                 "(la réponse transitoire initiale\n"
-                 "n'est pas incluse).",
-            bg="white", fg="#475569",
-            justify="left", font=("Segoe UI", 9)
-        ).pack(anchor="w")
-
-        right = tk.Frame(body, bg="#eef2f7")
-        right.pack(side="left", fill="both", expand=True)
-
-        self.summary = tk.Label(
-            right, textvariable=self.result_text,
-            bg="white", fg="#17365d",
-            justify="left", anchor="w",
-            padx=12, pady=10, font=("Segoe UI", 10),
-            highlightbackground="#d6deea",
-            highlightthickness=1
-        )
-        self.summary.pack(fill="x", pady=(0, 10))
-
-        plots = tk.Frame(right, bg="#eef2f7")
-        plots.pack(fill="both", expand=True)
-
-        self.force_canvas = tk.Canvas(
-            plots, bg="white", height=170,
-            highlightthickness=1,
-            highlightbackground="#d6deea"
-        )
-        self.force_canvas.pack(fill="both", expand=True, pady=(0, 8))
-
-        self.response_canvas = tk.Canvas(
-            plots, bg="white", height=210,
-            highlightthickness=1,
-            highlightbackground="#d6deea"
-        )
-        self.response_canvas.pack(fill="both", expand=True, pady=(0, 8))
-
-        table_frame = tk.Frame(
-            right, bg="white",
-            highlightbackground="#d6deea",
-            highlightthickness=1
-        )
-        table_frame.pack(fill="both", expand=True)
-
-        tk.Label(
-            table_frame, text="TABLEAU DES HARMONIQUES",
-            bg="white", fg="#17365d",
-            font=("Segoe UI", 10, "bold"),
-            padx=8, pady=6
-        ).pack(anchor="w")
-
-        columns = ("n", "omega", "bn", "r", "x", "phi", "status")
-
-        self.table = ttk.Treeview(
-            table_frame, columns=columns,
-            show="headings", height=7
-        )
-
-        headings = {
-            "n": "n",
-            "omega": "ωₙ (rad/s)",
-            "bn": "bₙ (kN)",
-            "r": "rₙ",
-            "x": "Xₙ (mm)",
-            "phi": "φₙ (°)",
-            "status": "État"
-        }
-
-        widths = {
-            "n": 38, "omega": 105, "bn": 90,
-            "r": 65, "x": 90, "phi": 85, "status": 105
-        }
-
-        for col in columns:
-            self.table.heading(col, text=headings[col])
-            self.table.column(
-                col, width=widths[col], anchor="center"
+            sampling_rate = st.number_input(
+                "Sampling frequency (Hz)",
+                min_value=1.0,
+                value=100.0
             )
 
-        self.table.pack(fill="both", expand=True, padx=7, pady=(0, 7))
+            signal = data[selected_column].dropna().values
 
-        self.table.tag_configure(
-            "resonance", background="#ffe2df"
-        )
-        self.table.tag_configure(
-            "normal", background="white"
-        )
+            if len(signal) >= 2:
 
-        footer = tk.Label(
-            self.root,
-            text="Outil pédagogique — charge rectangulaire périodique et oscillateur SDOF amorti",
-            bg="#eef2f7", fg="#64748b",
-            font=("Segoe UI", 8)
-        )
-        footer.pack(pady=(0, 6))
-
-    def reset(self):
-        defaults = {
-            "m": "2.0",
-            "k": "200",
-            "F0": "20",
-            "T": str(math.pi),
-            "zeta": "5",
-            "N": "15",
-            "cycles": "3"
-        }
-
-        for key, value in defaults.items():
-            self.vars[key].set(value)
-
-        self.calculate()
-
-    def _read_inputs(self):
-        try:
-            m = float(self.vars["m"].get())
-            k = float(self.vars["k"].get())
-            f0 = float(self.vars["F0"].get())
-            period = float(self.vars["T"].get())
-            zeta = float(self.vars["zeta"].get()) / 100.0
-            nmax = int(self.vars["N"].get())
-            cycles = float(self.vars["cycles"].get())
-
-            if m <= 0 or k <= 0 or period <= 0 or f0 < 0:
-                raise ValueError(
-                    "La masse, la raideur et la période doivent être positives ; F₀ doit être ≥ 0."
+                frequencies, amplitudes = calculate_fft(
+                    signal,
+                    sampling_rate
                 )
 
-            if not (0 <= zeta <= 1):
-                raise ValueError(
-                    "L'amortissement doit être compris entre 0 et 100 %."
+                fig = make_line_chart(
+                    frequencies,
+                    amplitudes,
+                    "Frequency Spectrum",
+                    "Frequency (Hz)",
+                    "Amplitude",
+                    "FFT"
                 )
 
-            if not (1 <= nmax <= 100):
-                raise ValueError(
-                    "Le nombre d'harmoniques doit être entre 1 et 100."
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
                 )
 
-            if not (1 <= cycles <= 10):
-                raise ValueError(
-                    "Le nombre de périodes affichées doit être entre 1 et 10."
+                st.metric(
+                    "Nyquist Frequency",
+                    f"{sampling_rate / 2:.2f} Hz"
                 )
 
-            return m, k, f0, period, zeta, nmax, cycles
-
-        except ValueError as exc:
-            raise ValueError(str(exc) or "Vérifiez les valeurs saisies.")
-
-    def calculate(self):
-        try:
-            m_t, k_kn, f0_kn, period, zeta, nmax, cycles = (
-                self._read_inputs()
-            )
-        except ValueError as exc:
-            messagebox.showerror("Paramètres invalides", str(exc))
-            return
-
-        # Conversion des unités vers le système SI.
-        m = m_t * 1000.0
-        k = k_kn * 1000.0
-        f0 = f0_kn * 1000.0
-
-        omega_n = math.sqrt(k / m)
-        omega = 2.0 * math.pi / period
-
-        mean_force = f0 / 2.0
-        mean_disp = mean_force / k
-
-        harmonics = []
-        resonant = []
-
-        for n in range(1, nmax + 1):
-            bn = f0 * (1.0 - math.cos(n * math.pi)) / (n * math.pi)
-
-            wn = n * omega
-            r = wn / omega_n
-
-            denom = math.sqrt(
-                (1.0 - r * r) ** 2 +
-                (2.0 * zeta * r) ** 2
-            )
-
-            amp = (
-                abs(bn) / k / denom
-                if denom > 1e-14
-                else float("inf")
-            )
-
-            phase = math.degrees(
-                math.atan2(
-                    2.0 * zeta * r,
-                    1.0 - r * r
-                )
-            )
-
-            near = abs(r - 1.0) < 0.05
-
-            if near:
-                resonant.append(n)
-
-            harmonics.append({
-                "n": n,
-                "bn": bn / 1000.0,
-                "wn": wn,
-                "r": r,
-                "amp": amp,
-                "phase": phase,
-                "near": near
-            })
-
-        self.last_result = (
-            m, k, f0, period, zeta,
-            omega_n, omega, mean_disp,
-            harmonics, cycles
-        )
-
-        self.result_text.set(
-            f"ωₙ = √(k/m) = {omega_n:.4f} rad/s"
-            f"     |     fₙ = {omega_n/(2*math.pi):.4f} Hz\n"
-            f"Ω = 2π/T = {omega:.4f} rad/s"
-            f"     |     ζ = {zeta*100:.2f}%\n"
-            f"Déplacement moyen = F₀/(2k) = {mean_disp*1000:.4f} mm\n"
-            +
-            (
-                f"⚠ Harmoniques proches de la résonance : "
-                f"{', '.join(map(str, resonant))}"
-                if resonant
-                else "Aucune harmonique dans la zone de résonance ±5%."
-            )
-        )
-
-        for item in self.table.get_children():
-            self.table.delete(item)
-
-        for h in harmonics:
-            status = (
-                "RÉSONANCE" if h["near"]
-                else ("—" if h["bn"] == 0 else "Normal")
-            )
-
-            vals = (
-                h["n"],
-                f'{h["wn"]:.3f}',
-                f'{h["bn"]:.4f}',
-                f'{h["r"]:.4f}',
-                "∞" if math.isinf(h["amp"])
-                else f'{h["amp"]*1000:.4f}',
-                f'{h["phase"]:.2f}',
-                status
-            )
-
-            self.table.insert(
-                "", "end", values=vals,
-                tags=("resonance" if h["near"] else "normal",)
-            )
-
-        self._draw_plots()
-
-    def _draw_axes(self, canvas, title, ylabel):
-        canvas.delete("all")
-
-        w = max(canvas.winfo_width(), 400)
-        h = max(canvas.winfo_height(), 130)
-
-        canvas.create_text(
-            12, 10, text=title, anchor="nw",
-            fill="#17365d",
-            font=("Segoe UI", 10, "bold")
-        )
-
-        left, right = 58, w - 18
-        top, bottom = 34, h - 30
-
-        canvas.create_line(
-            left, top, left, bottom,
-            fill="#64748b"
-        )
-        canvas.create_line(
-            left, bottom, right, bottom,
-            fill="#64748b"
-        )
-
-        canvas.create_text(
-            10, (top + bottom) / 2,
-            text=ylabel, angle=90,
-            fill="#475569",
-            font=("Segoe UI", 8)
-        )
-
-        return w, h, left, right, top, bottom
-
-    def _draw_plots(self):
-        if not self.last_result:
-            return
-
-        (
-            m, k, f0, period, zeta,
-            omega_n, omega, mean_disp,
-            harmonics, cycles
-        ) = self.last_result
-
-        samples = 700
-        t_end = period * cycles
-
-        times = [
-            t_end * i / (samples - 1)
-            for i in range(samples)
-        ]
-
-        forces = [
-            f0 if (t % period) < period / 2 else 0.0
-            for t in times
-        ]
-
-        responses = []
-
-        for t in times:
-            u = mean_disp
-
-            for h in harmonics:
-                if h["amp"] == 0 or math.isinf(h["amp"]):
-                    continue
-
-                u += h["amp"] * math.sin(
-                    h["wn"] * t - math.radians(h["phase"])
+                st.metric(
+                    "Number of Samples",
+                    len(signal)
                 )
 
-            responses.append(u * 1000.0)
+                st.markdown("""
+                **Nyquist criterion**
 
-        w, h, left, right, top, bottom = self._draw_axes(
-            self.force_canvas,
-            "CHARGE PÉRIODIQUE F(t)",
-            "Force (kN)"
+                The sampling frequency must be at least twice
+                the highest frequency of interest to avoid
+                aliasing under ideal sampling conditions.
+                """)
+
+            else:
+                st.warning("The selected signal needs at least 2 samples.")
+
+        else:
+            st.error("No numeric columns were found in this CSV file.")
+
+    else:
+
+        st.info("Upload a CSV file to start signal analysis.")
+
+        st.markdown("""
+        Your CSV file should contain a numerical column such as:
+
+        | Time | Acceleration |
+        |---|---|
+        | 0.00 | 0.12 |
+        | 0.01 | 0.18 |
+        | 0.02 | -0.05 |
+        """)
+
+
+# ============================================================
+# PAGE 5 - STRUCTURAL DYNAMICS
+# ============================================================
+
+elif page == "Structural Dynamics":
+
+    st.header("5. Structural Dynamics - SDOF System")
+
+    st.markdown("""
+    A Single Degree of Freedom (SDOF) system is a simplified
+    structural model consisting of mass, stiffness and damping.
+    """)
+
+    st.latex(
+        r"m\\ddot{u}+c\\dot{u}+ku=p(t)"
+    )
+
+    st.subheader("System parameters")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        mass = st.number_input(
+            "Mass (tonnes)",
+            min_value=0.1,
+            value=2.0
         )
 
-        self._plot_line(
-            self.force_canvas,
-            times,
-            [v / 1000 for v in forces],
-            left, right, top, bottom,
-            "#d97706", zero=True
+    with col2:
+        stiffness = st.number_input(
+            "Stiffness (kN/m)",
+            min_value=1.0,
+            value=200.0
         )
 
-        self.force_canvas.create_text(
-            right, bottom + 16,
-            text=f"Temps (s) — 0 à {t_end:.2f}",
-            anchor="e", fill="#475569",
-            font=("Segoe UI", 8)
+    with col3:
+        damping_ratio = st.number_input(
+            "Damping ratio",
+            min_value=0.0,
+            max_value=0.99,
+            value=0.05
         )
 
-        w, h, left, right, top, bottom = self._draw_axes(
-            self.response_canvas,
-            "RÉPONSE EN DÉPLACEMENT — RÉGIME PERMANENT",
-            "u (mm)"
+    col4, col5 = st.columns(2)
+
+    with col4:
+        force = st.number_input(
+            "Force amplitude (kN)",
+            min_value=0.1,
+            value=20.0
         )
 
-        self._plot_line(
-            self.response_canvas,
-            times, responses,
-            left, right, top, bottom,
-            "#1677b8", zero=True
+    with col5:
+        period = st.number_input(
+            "Load period (s)",
+            min_value=0.1,
+            value=float(np.pi)
         )
 
-        self.response_canvas.create_text(
-            right, bottom + 16,
-            text=f"Temps (s) — 0 à {t_end:.2f}",
-            anchor="e", fill="#475569",
-            font=("Segoe UI", 8)
+    harmonics = st.slider(
+        "Number of harmonics",
+        1, 51, 15
+    )
+
+    duration = 3 * period
+
+    time = np.linspace(
+        0,
+        duration,
+        3000
+    )
+
+    displacement, omega_n, damping, table = sdof_response(
+        mass,
+        stiffness,
+        damping_ratio,
+        force,
+        period,
+        harmonics,
+        time
+    )
+
+    natural_frequency_hz = omega_n / (2 * np.pi)
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Natural Frequency",
+        f"{omega_n:.3f} rad/s"
+    )
+
+    col2.metric(
+        "Natural Frequency",
+        f"{natural_frequency_hz:.3f} Hz"
+    )
+
+    col3.metric(
+        "Damping Coefficient",
+        f"{damping:.3f} kN.s/m"
+    )
+
+    st.subheader("Applied periodic force")
+
+    applied_force = square_wave(
+        time,
+        period,
+        force
+    )
+
+    fig = make_line_chart(
+        time,
+        applied_force,
+        "Periodic Rectangular Load",
+        "Time (s)",
+        "Force (kN)",
+        "Applied force"
+    )
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
+
+    st.subheader("Steady-state displacement response")
+
+    fig = make_line_chart(
+        time,
+        displacement,
+        "Structural Displacement Response",
+        "Time (s)",
+        "Displacement (m)",
+        "Displacement"
+    )
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
+
+    st.metric(
+        "Maximum Absolute Displacement",
+        f"{np.max(np.abs(displacement)) * 1000:.3f} mm"
+    )
+
+    st.subheader("Harmonic contribution table")
+
+    if not table.empty:
+        st.dataframe(
+            table,
+            use_container_width=True
         )
 
-    def _plot_line(
-        self, canvas, xs, ys,
-        left, right, top, bottom,
-        color, zero=False
-    ):
-        if not ys:
-            return
-
-        ymin, ymax = min(ys), max(ys)
-
-        if abs(ymax - ymin) < 1e-12:
-            ymax += 1
-            ymin -= 1
-
-        pad = 0.08 * (ymax - ymin)
-        ymin -= pad
-        ymax += pad
-
-        if zero and ymin < 0 < ymax:
-            yzero = (
-                bottom -
-                (0 - ymin) / (ymax - ymin) * (bottom - top)
-            )
-
-            canvas.create_line(
-                left, yzero, right, yzero,
-                fill="#cbd5e1", dash=(3, 3)
-            )
-
-        canvas.create_text(
-            left - 7, top,
-            text=f"{ymax:.2f}",
-            anchor="e", fill="#64748b",
-            font=("Segoe UI", 7)
+        st.download_button(
+            "Download harmonic results",
+            data=table.to_csv(index=False),
+            file_name="harmonic_results.csv",
+            mime="text/csv"
         )
 
-        canvas.create_text(
-            left - 7, bottom,
-            text=f"{ymin:.2f}",
-            anchor="e", fill="#64748b",
-            font=("Segoe UI", 7)
-        )
+    st.markdown("""
+    **Important interpretation**
 
-        coords = []
+    The natural circular frequency is:
 
-        for i, value in enumerate(ys):
-            x = left + i / (len(ys) - 1) * (right - left)
-            y = bottom - (
-                (value - ymin) / (ymax - ymin) * (bottom - top)
-            )
+    \\[
+    \\omega_n=\\sqrt{\\frac{k}{m}}
+    \\]
 
-            coords.extend((x, y))
+    When a harmonic excitation frequency approaches the
+    natural frequency, resonance may occur.
 
-        canvas.create_line(
-            *coords, fill=color,
-            width=2, smooth=False
-        )
+    Damping reduces the amplitude of the dynamic response.
+
+    This calculation represents the steady-state response
+    to the periodic rectangular load. It does not include
+    the initial transient response.
+    """)
 
 
-def main():
-    root = tk.Tk()
+# ============================================================
+# PAGE 6 - CIVIL ENGINEERING APPLICATIONS
+# ============================================================
 
-    try:
-        style = ttk.Style()
-        style.theme_use("clam")
+elif page == "Civil Engineering Applications":
 
-        style.configure(
-            "Treeview",
-            rowheight=23,
-            font=("Segoe UI", 9)
-        )
+    st.header("6. Applications in Civil Engineering")
 
-        style.configure(
-            "Treeview.Heading",
-            font=("Segoe UI", 9, "bold")
-        )
+    st.subheader("1. Earthquake Engineering")
 
-        style.configure(
-            "TButton",
-            font=("Segoe UI", 9, "bold"),
-            padding=7
-        )
+    st.write("""
+    Fourier analysis is used to study earthquake acceleration
+    records and identify their dominant frequency components.
 
-        style.configure("TEntry", padding=5)
+    These frequencies help engineers understand how structures
+    may respond to ground motion.
+    """)
 
-    except tk.TclError:
-        pass
+    st.subheader("2. Bridge Vibrations")
 
-    FourierStructuralLab(root)
-    root.mainloop()
+    st.write("""
+    Bridges are subjected to dynamic loads caused by vehicles,
+    wind and pedestrian movement.
+
+    Frequency analysis helps identify natural frequencies
+    and possible resonance problems.
+    """)
+
+    st.subheader("3. Structural Health Monitoring")
+
+    st.write("""
+    Sensors installed on buildings and bridges can record
+    acceleration and vibration signals.
+
+    FFT analysis can help detect changes in structural
+    dynamic characteristics.
+    """)
+
+    st.subheader("4. Wind and Wave Loading")
+
+    st.write("""
+    Wind and ocean waves can generate time-varying forces.
+
+    Frequency-domain analysis helps engineers study
+    the dynamic response of structures.
+    """)
+
+    st.subheader("5. Non-Destructive Testing")
+
+    st.write("""
+    Frequency and vibration measurements can be used
+    to investigate material and structural properties
+    without damaging the structure.
+    """)
+
+    st.subheader("6. Summary")
+
+    st.success("""
+    Fourier methods provide an important connection between
+    mathematical signal analysis and practical structural
+    engineering problems.
+    """)
 
 
-if __name__ == "__main__":
-    main()
+# ----------------------- FOOTER -----------------------------
+
+st.markdown("---")
+
+st.markdown("""
+<div style="text-align:center; color:gray;">
+Fourier Structural Engineering Lab<br>
+Educational project - Civil Engineering
+</div>
+""", unsafe_allow_html=True)
